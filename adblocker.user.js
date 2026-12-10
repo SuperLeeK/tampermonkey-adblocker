@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dynamic Ad Blocker
 // @namespace    ADBlocker
-// @version      202612101325
+// @version      202612101334
 // @description  Hides ads dynamically based on selectors from a GitHub Gist URL.
 // @author       Zero
 // @match        *://*/*
@@ -3461,7 +3461,7 @@ window.__adblock_toggleImageBlur = async function() {
   }
 };
 
-function makeButtonGroups({ handleManualClick, handlePickerCoverClick, handlePickerHideClick, handleStyleInjectClick, handleSelectValueClick, handleShortcutClick, handleBlacklistClick, handleUrlBlockClick, handleDeleteListClick, handleHideReleaseClick, handleGistConfigClick, isBlacklisted = false }) {
+function makeButtonGroups({ handleManualClick, handlePickerCoverClick, handlePickerHideClick, handleStyleInjectClick, handleSelectValueClick, handleShortcutClick, handleShortcutFnClick, handleBlacklistClick, handleUrlBlockClick, handleDeleteListClick, handleHideReleaseClick, handleGistConfigClick, isBlacklisted = false }) {
   if (!document.getElementById('adblock-responsive-style')) {
     const responsiveStyle = document.createElement('style');
     responsiveStyle.id = 'adblock-responsive-style';
@@ -3733,6 +3733,21 @@ function makeButtonGroups({ handleManualClick, handlePickerCoverClick, handlePic
     shortcutBtn.element.style.setProperty("border-color", "#a855f7", "important");
   }
 
+  // 요소를 고르지 않고 WJL 함수 이름으로 바로 단축키를 만든다
+  const shortcutFnBtn = new Button({
+    text: "⚡ 함수 단축키",
+    variant: "warning",
+    size: "small",
+    onClick: handleShortcutFnClick || (() => Toast.show("블랙리스트에 등록된 사이트에서는 사용할 수 없습니다.")),
+  });
+  if (shortcutFnBtn && shortcutFnBtn.element) {
+    shortcutFnBtn.element.style.setProperty("background-color", "#0ea5e9", "important");
+    shortcutFnBtn.element.style.setProperty("background", "linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)", "important");
+    shortcutFnBtn.element.style.setProperty("color", "#ffffff", "important");
+    shortcutFnBtn.element.style.setProperty("font-weight", "600", "important");
+    shortcutFnBtn.element.style.setProperty("border-color", "#0ea5e9", "important");
+  }
+
   const deleteListBtn = new Button({
     text: "설정제거창",
     variant: "danger",
@@ -3790,6 +3805,7 @@ function makeButtonGroups({ handleManualClick, handlePickerCoverClick, handlePic
   styleInjectBtn.appendTo(menuWrapper);
   selectValueBtn.appendTo(menuWrapper);
   shortcutBtn.appendTo(menuWrapper);
+  shortcutFnBtn.appendTo(menuWrapper);
   authConfigBtn.appendTo(menuWrapper);
   imageBlurBtn.appendTo(menuWrapper);
   deleteListBtn.appendTo(menuWrapper);
@@ -6783,7 +6799,8 @@ function showSelectorModal({ initialElement, initialSelector, type, authTitle, o
     : (isShortcutType ? 'rgba(203, 166, 247, 0.22)' : 'rgba(255, 152, 0, 0.18)');
 
   const defaultSel = initialSelector || (elementStack[0] ? (generateCandidateSelectors(elementStack[0])[0] || getUniqueSelector(elementStack[0])) : '선택자');
-  const defaultFuncCode = `document.querySelector("${defaultSel}").click();`;
+  // 요소 없이 연 함수 단축키 모달에는 기본 클릭 코드를 넣지 않는다
+  const defaultFuncCode = (initialSelector || elementStack[0]) ? `document.querySelector("${defaultSel}").click();` : '';
 
   function createHighlightBox(rect) {
     const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
@@ -7216,7 +7233,7 @@ function showSelectorModal({ initialElement, initialSelector, type, authTitle, o
   }
 
   const codeInput = isShortcutType ? modalContainer.querySelector("#adblock-modal-code-input") : null;
-  if (isShortcutType && codeInput) {
+  if (isShortcutType && codeInput && (initialSelector || initialElement)) {
     const defaultSel = initialSelector || (initialElement ? (generateCandidateSelectors(initialElement)[0] || getUniqueSelector(initialElement)) : '');
     codeInput.value = `() => {\n  document.querySelector("${defaultSel}").click();\n}`;
   }
@@ -8363,6 +8380,11 @@ function handleShortcutPickerClick() {
   startElementPicker((sel, el) => handleShortcutAdd(sel, el), { theme: 'purple' });
 }
 
+// 요소를 고르지 않고 모달을 바로 연다. 함수 이름 또는 코드를 입력하면 된다.
+function handleShortcutFunctionClick() {
+  handleShortcutAdd('', null);
+}
+
 function showDeleteModal({ coverSelectors = [], hideSelectors = [], customStyles = [], urlPatterns = [], shortcuts = [], selectValues = [], actions = [], onConfirm, onReplace }) {
   if (!document.getElementById('adblock-modal-style')) {
     const style = document.createElement('style');
@@ -9242,6 +9264,7 @@ function showDeleteModal({ coverSelectors = [], hideSelectors = [], customStyles
       handleStyleInjectClick,
       handleSelectValueClick,
       handleShortcutClick: handleShortcutPickerClick,
+      handleShortcutFnClick: handleShortcutFunctionClick,
       handleBlacklistClick: isBlacklisted ? handleBlacklistReleaseClick : handleBlacklistClick,
       handleUrlBlockClick,
       handleDeleteListClick,
