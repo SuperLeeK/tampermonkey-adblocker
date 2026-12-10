@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dynamic Ad Blocker
 // @namespace    ADBlocker
-// @version      202611191320
+// @version      202612101325
 // @description  Hides ads dynamically based on selectors from a GitHub Gist URL.
 // @author       Zero
 // @match        *://*/*
@@ -6021,8 +6021,31 @@ function resolveWjlFunction(path) {
   if (cursor == null) {
     try { cursor = window[parts[0]]; } catch (e) { cursor = null; }
   }
-  for (let i = 1; i < parts.length && cursor != null; i++) cursor = cursor[parts[i]];
-  return typeof cursor === 'function' ? cursor : null;
+  let owner = undefined;
+  for (let i = 1; i < parts.length && cursor != null; i++) {
+    owner = cursor;
+    cursor = cursor[parts[i]];
+  }
+  if (typeof cursor !== 'function') return null;
+  // Toast.success 처럼 객체 메서드는 소유 객체를 this 로 묶어야 동작한다
+  return owner ? cursor.bind(owner) : cursor;
+}
+
+// 단축키 모달의 함수 이름 목록용. 최상위 함수와 한 단계 아래 함수(Toast.success 등)를 모은다.
+function listWjlFunctionNames() {
+  const api = sandboxWjlApi();
+  const names = [];
+  Object.keys(api).forEach((key) => {
+    const value = api[key];
+    if (typeof value === 'function') {
+      names.push(key);
+    } else if (value && typeof value === 'object') {
+      Object.keys(value).forEach((sub) => {
+        if (typeof value[sub] === 'function') names.push(key + '.' + sub);
+      });
+    }
+  });
+  return names.sort();
 }
 
 function actionElements(action, ctx) {
@@ -6135,6 +6158,9 @@ function runShortcutAction(sc, event, targetVal) {
       try { el = document.querySelector(targetVal); } catch (e) {}
     }
   } catch (e) {}
+  if (sc && sc.fn) {
+    return runAction({ type: 'wjl', fn: sc.fn, args: Array.isArray(sc.args) ? sc.args : [] }, { el: el, event: event, selector: targetVal || '' });
+  }
   if (sc && (sc.isFunc || sc.code)) {
     return runAction({ type: 'code', code: sc.code || '' }, { el: el, event: event, selector: targetVal || '' });
   }
@@ -6908,6 +6934,13 @@ function showSelectorModal({ initialElement, initialSelector, type, authTitle, o
         <label style="display: block; color: #cba6f7; font-size: 12px; margin-bottom: 4px; font-weight: 500;">실행할 JS/JSX 코드 (Function):</label>
         <textarea id="adblock-modal-code-input" style="width: 100%; box-sizing: border-box; padding: 8px 10px; background: #09090b; color: #cba6f7; border: 1px solid #cba6f7; border-radius: 6px; font-family: monospace; font-size: 11px; outline: none; height: 75px; resize: vertical;">${defaultFuncCode}</textarea>
       </div>
+      <div id="adblock-modal-fn-wrapper" style="margin-bottom: 14px;">
+        <label style="display: block; color: #cba6f7; font-size: 12px; margin-bottom: 4px; font-weight: 500;">WJL 함수 이름 (선택, 입력하면 위 코드 대신 실행):</label>
+        <input type="text" id="adblock-modal-fn-input" list="adblock-wjl-fn-list" placeholder="예: Toast.success 또는 useDownload.download" style="width: 100%; box-sizing: border-box; padding: 8px 10px; background: #09090b; color: #cba6f7; border: 1px solid #3f3f46; border-radius: 6px; font-family: monospace; font-size: 12px; outline: none;" value="" />
+        <datalist id="adblock-wjl-fn-list">${listWjlFunctionNames().map((name) => `<option value="${name}"></option>`).join('')}</datalist>
+        <label style="display: block; color: #a1a1aa; font-size: 12px; margin: 8px 0 4px; font-weight: 500;">함수 인자 (선택, JSON 배열):</label>
+        <input type="text" id="adblock-modal-args-input" placeholder='예: ["안녕하세요", 3]' style="width: 100%; box-sizing: border-box; padding: 8px 10px; background: #09090b; color: #cba6f7; border: 1px solid #3f3f46; border-radius: 6px; font-family: monospace; font-size: 12px; outline: none;" value="" />
+      </div>
       ` : ''}
       ${isStyleType ? `
       <div style="margin-bottom: 14px;">
@@ -7421,19 +7454,34 @@ function showSelectorModal({ initialElement, initialSelector, type, authTitle, o
     const shortcutKeyVal = shortcutKeyInput ? shortcutKeyInput.value.trim() : '';
     const codeInput = isShortcutType ? modalContainer.querySelector("#adblock-modal-code-input") : null;
     const codeVal = isShortcutType && codeInput ? codeInput.value.trim() : '';
+    const fnInput = isShortcutType ? modalContainer.querySelector("#adblock-modal-fn-input") : null;
+    const fnVal = fnInput ? fnInput.value.trim() : '';
+    const argsInput = isShortcutType ? modalContainer.querySelector("#adblock-modal-args-input") : null;
+    const argsRaw = argsInput ? argsInput.value.trim() : '';
     const wildcardCheckbox = modalContainer.querySelector("#adblock-modal-domain-wildcard");
     const useWildcard = wildcardCheckbox ? wildcardCheckbox.checked : false;
 
+    let argsVal = [];
+    if (isShortcutType && argsRaw) {
+      try {
+        const parsedArgs = JSON.parse(argsRaw);
+        argsVal = Array.isArray(parsedArgs) ? parsedArgs : [parsedArgs];
+      } catch (err) {
+        alert("함수 인자는 JSON 배열 형식이어야 합니다. 예: [\"안녕하세요\", 3]");
+        return;
+      }
+    }
+
     if (isShortcutType) {
-      if (!shortcutKeyVal || !codeVal) {
-        alert("할당할 단축키 키와 실행할 JS/JSX 코드는 필수 입력 항목입니다.");
+      if (!shortcutKeyVal || (!codeVal && !fnVal)) {
+        alert("할당할 단축키 키와 실행할 JS/JSX 코드 또는 WJL 함수 이름은 필수 입력 항목입니다.");
         return;
       }
     }
 
     isConfirmed = true;
     closeModal();
-    if ((val || (isShortcutType && codeVal)) && onConfirm) {
+    if ((val || (isShortcutType && (codeVal || fnVal))) && onConfirm) {
       if (isAuthType) {
         onConfirm({ selector: val });
       } else if (isStyleType) {
@@ -7441,7 +7489,8 @@ function showSelectorModal({ initialElement, initialSelector, type, authTitle, o
       } else if (isShortcutType) {
         const matchSel = codeVal.match(/document\.querySelector\((['"])(.*?)\1\)/);
         const extractedSel = matchSel ? matchSel[2] : val;
-        onConfirm({ selector: extractedSel, key: shortcutKeyVal, isFunc: true, code: codeVal, useWildcardDomain: useWildcard });
+        // WJL 함수 이름이 있으면 그 함수를 실행하고, 없으면 코드를 실행한다
+        onConfirm({ selector: extractedSel, key: shortcutKeyVal, isFunc: true, code: fnVal ? '' : codeVal, fn: fnVal, args: argsVal, useWildcardDomain: useWildcard });
       } else if (isCoverType) {
         const coverColor = colorInput ? colorInput.value : '#ffffff';
         onConfirm({ selector: val, color: coverColor, useWildcardDomain: useWildcard });
@@ -7708,7 +7757,9 @@ function deduplicateShortcutList(list) {
       if (!sc) return;
       const keyVal = typeof sc === 'string' ? sc : sc.key;
       const targetVal = typeof sc === 'object' ? sc.target : '';
-      if (!keyVal || !targetVal) return;
+      // 요소 없이 코드(WJL 함수 등)만 실행하는 단축키도 허용한다
+      const runsCodeOnly = typeof sc === 'object' && !!(sc.isFunc || sc.code || sc.fn);
+      if (!keyVal || (!targetVal && !runsCodeOnly)) return;
 
       const expandedItems = parseAndExpandShortcutKeys(keyVal);
       if (expandedItems.length === 0) return;
@@ -8225,8 +8276,9 @@ function handleShortcutAdd(finalSelector, targetElement = null) {
       const keyStr = typeof result === 'object' ? result.key : '';
       const useWildcardDomain = typeof result === 'object' && result.useWildcardDomain;
 
-      if (!selectorStr || !keyStr) {
-        Toast.show("단축키 키와 선택자는 필수입니다.");
+      const hasCodeToRun = typeof result === 'object' && !!(result && (result.code || result.fn));
+      if (!keyStr || (!selectorStr && !hasCodeToRun)) {
+        Toast.show("단축키 키와 선택자(또는 실행할 코드)는 필수입니다.");
         return;
       }
 
@@ -8252,14 +8304,21 @@ function handleShortcutAdd(finalSelector, targetElement = null) {
       const isFunc = typeof result === 'object' && result.isFunc;
       const codeStr = typeof result === 'object' && result.code ? result.code : '';
 
+      const fnName = typeof result === 'object' && result.fn ? String(result.fn).trim() : '';
+      const fnArgs = typeof result === 'object' && Array.isArray(result.args) ? result.args : [];
+
       const newItem = {
         key: keyStr,
         target: selectorStr,
         isFunc: isFunc,
         code: codeStr,
-        action: isFunc ? 'code' : 'click',
+        action: fnName ? 'wjl' : (isFunc ? 'code' : 'click'),
         createdAt: Date.now()
       };
+      if (fnName) {
+        newItem.fn = fnName;
+        newItem.args = fnArgs;
+      }
 
       if (!currentPageRules) {
         currentPageRules = {
@@ -8295,7 +8354,7 @@ function handleShortcutAdd(finalSelector, targetElement = null) {
       set(rulesArray);
       GM_setValue("cachedRules", rulesArray);
       initSiteShortcuts(rulesArray);
-      Toast.show(`단축키 추가 완료: '${keyStr}' -> ${selectorStr}`);
+      Toast.show(`단축키 추가 완료: '${keyStr}' -> ${selectorStr || '코드 실행'}`);
     }
   });
 }
